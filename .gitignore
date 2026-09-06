@@ -1,0 +1,12 @@
+*.test
+coverage.out
+
+.idea/
+.vscode/
+.DS_Store
+
+.env
+.env.*
+
+# Build artifacts
+/hetzner-ddns
