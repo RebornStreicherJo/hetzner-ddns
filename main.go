@@ -21,7 +21,7 @@ const (
 type Config struct {
 	APIToken string
 	ZoneName string
-	Record   string
+	Records  []string
 }
 
 type Zone struct {
@@ -91,85 +91,85 @@ func main() {
 
 	log.Printf("zone: %s (ID %d)", zone.Name, zone.ID)
 
-	rrset, err := getRRSet(
-		client,
-		config.APIToken,
-		zone.ID,
-		config.Record,
-		"A",
-	)
-	if err != nil {
-		log.Fatalf("failed to get A record %q: %v", config.Record, err)
+	for _, record := range config.Records {
+		if err := updateRecord(
+			client,
+			config,
+			zone,
+			record,
+			publicIP,
+		); err != nil {
+			log.Fatalf(
+				"failed to update record %q: %v",
+				record,
+				err,
+			)
+		}
 	}
-
-	currentIP, err := getCurrentIPv4(rrset)
-	if err != nil {
-		log.Fatalf("failed to determine current DNS value: %v", err)
-	}
-
-	log.Printf(
-		"DNS record %s.%s -> %s",
-		config.Record,
-		config.ZoneName,
-		currentIP,
-	)
-
-	if currentIP == publicIP {
-		log.Printf("DNS record is already up to date")
-		return
-	}
-
-	log.Printf(
-		"IP changed: %s -> %s",
-		currentIP,
-		publicIP,
-	)
-
-	if err := updateRRSet(
-		client,
-		config.APIToken,
-		zone.ID,
-		config.Record,
-		"A",
-		publicIP,
-	); err != nil {
-		log.Fatalf("failed to update DNS record: %v", err)
-	}
-
-	log.Printf(
-		"successfully updated %s.%s -> %s",
-		config.Record,
-		config.ZoneName,
-		publicIP,
-	)
 }
 
 func loadConfig() (Config, error) {
-	token := strings.TrimSpace(os.Getenv("HETZNER_API_TOKEN"))
-	zone := strings.TrimSpace(os.Getenv("HETZNER_ZONE"))
-	record := strings.TrimSpace(os.Getenv("HETZNER_RECORD"))
+	token := strings.TrimSpace(
+		os.Getenv("HETZNER_API_TOKEN"),
+	)
+
+	zone := strings.TrimSpace(
+		os.Getenv("HETZNER_ZONE"),
+	)
+
+	recordsEnv := strings.TrimSpace(
+		os.Getenv("HETZNER_RECORDS"),
+	)
 
 	if token == "" {
-		return Config{}, errors.New("HETZNER_API_TOKEN is not set")
+		return Config{}, errors.New(
+			"HETZNER_API_TOKEN is not set",
+		)
 	}
 
 	if zone == "" {
-		return Config{}, errors.New("HETZNER_ZONE is not set")
+		return Config{}, errors.New(
+			"HETZNER_ZONE is not set",
+		)
 	}
 
-	if record == "" {
-		return Config{}, errors.New("HETZNER_RECORD is not set")
+	if recordsEnv == "" {
+		return Config{}, errors.New(
+			"HETZNER_RECORDS is not set",
+		)
+	}
+
+	var records []string
+
+	for _, record := range strings.Split(recordsEnv, ",") {
+		record = strings.TrimSpace(record)
+
+		if record == "" {
+			continue
+		}
+
+		records = append(records, record)
+	}
+
+	if len(records) == 0 {
+		return Config{}, errors.New(
+			"HETZNER_RECORDS contains no valid records",
+		)
 	}
 
 	return Config{
 		APIToken: token,
 		ZoneName: zone,
-		Record:   record,
+		Records:  records,
 	}, nil
 }
 
 func getPublicIPv4(client *http.Client) (string, error) {
-	req, err := http.NewRequest(http.MethodGet, ipv4URL, nil)
+	req, err := http.NewRequest(
+		http.MethodGet,
+		ipv4URL,
+		nil,
+	)
 	if err != nil {
 		return "", err
 	}
@@ -181,10 +181,15 @@ func getPublicIPv4(client *http.Client) (string, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("ipify returned HTTP %d", resp.StatusCode)
+		return "", fmt.Errorf(
+			"ipify returned HTTP %d",
+			resp.StatusCode,
+		)
 	}
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1024))
+	body, err := io.ReadAll(
+		io.LimitReader(resp.Body, 1024),
+	)
 	if err != nil {
 		return "", err
 	}
@@ -193,12 +198,18 @@ func getPublicIPv4(client *http.Client) (string, error) {
 
 	parsedIP := net.ParseIP(ip)
 	if parsedIP == nil {
-		return "", fmt.Errorf("ipify returned invalid IP address %q", ip)
+		return "", fmt.Errorf(
+			"ipify returned invalid IP address %q",
+			ip,
+		)
 	}
 
 	ipv4 := parsedIP.To4()
 	if ipv4 == nil {
-		return "", fmt.Errorf("ipify returned non-IPv4 address %q", ip)
+		return "", fmt.Errorf(
+			"ipify returned non-IPv4 address %q",
+			ip,
+		)
 	}
 
 	return ipv4.String(), nil
@@ -221,12 +232,104 @@ func getZone(
 	}
 
 	for _, zone := range response.Zones {
-		if strings.EqualFold(zone.Name, zoneName) {
+		if strings.EqualFold(
+			zone.Name,
+			zoneName,
+		) {
 			return &zone, nil
 		}
 	}
 
-	return nil, fmt.Errorf("zone %q not found", zoneName)
+	return nil, fmt.Errorf(
+		"zone %q not found",
+		zoneName,
+	)
+}
+
+func updateRecord(
+	client *http.Client,
+	config Config,
+	zone *Zone,
+	record string,
+	publicIP string,
+) error {
+	rrset, err := getRRSet(
+		client,
+		config.APIToken,
+		zone.ID,
+		record,
+		"A",
+	)
+	if err != nil {
+		return fmt.Errorf(
+			"failed to get A record: %w",
+			err,
+		)
+	}
+
+	currentIP, err := getCurrentIPv4(rrset)
+	if err != nil {
+		return fmt.Errorf(
+			"failed to determine current DNS value: %w",
+			err,
+		)
+	}
+
+	log.Printf(
+		"DNS record %s.%s -> %s",
+		formatRecordName(record),
+		config.ZoneName,
+		currentIP,
+	)
+
+	if currentIP == publicIP {
+		log.Printf(
+			"DNS record %s.%s is already up to date",
+			formatRecordName(record),
+			config.ZoneName,
+		)
+
+		return nil
+	}
+
+	log.Printf(
+		"IP changed for %s.%s: %s -> %s",
+		formatRecordName(record),
+		config.ZoneName,
+		currentIP,
+		publicIP,
+	)
+
+	if err := updateRRSet(
+		client,
+		config.APIToken,
+		zone.ID,
+		record,
+		"A",
+		publicIP,
+	); err != nil {
+		return fmt.Errorf(
+			"failed to update RRSet: %w",
+			err,
+		)
+	}
+
+	log.Printf(
+		"successfully updated %s.%s -> %s",
+		formatRecordName(record),
+		config.ZoneName,
+		publicIP,
+	)
+
+	return nil
+}
+
+func formatRecordName(record string) string {
+	if record == "@" {
+		return "@"
+	}
+
+	return record
 }
 
 func getRRSet(
@@ -259,19 +362,29 @@ func getRRSet(
 
 func getCurrentIPv4(rrset *RRSet) (string, error) {
 	if len(rrset.Records) == 0 {
-		return "", errors.New("RRSet contains no records")
+		return "", errors.New(
+			"RRSet contains no records",
+		)
 	}
 
-	ip := strings.TrimSpace(rrset.Records[0].Value)
+	ip := strings.TrimSpace(
+		rrset.Records[0].Value,
+	)
 
 	parsedIP := net.ParseIP(ip)
 	if parsedIP == nil {
-		return "", fmt.Errorf("RRSet contains invalid IP %q", ip)
+		return "", fmt.Errorf(
+			"RRSet contains invalid IP %q",
+			ip,
+		)
 	}
 
 	ipv4 := parsedIP.To4()
 	if ipv4 == nil {
-		return "", fmt.Errorf("RRSet contains non-IPv4 address %q", ip)
+		return "", fmt.Errorf(
+			"RRSet contains non-IPv4 address %q",
+			ip,
+		)
 	}
 
 	return ipv4.String(), nil
@@ -375,10 +488,15 @@ func hetznerRequest(
 	if body != nil {
 		data, err := json.Marshal(body)
 		if err != nil {
-			return fmt.Errorf("marshal request body: %w", err)
+			return fmt.Errorf(
+				"marshal request body: %w",
+				err,
+			)
 		}
 
-		bodyReader = strings.NewReader(string(data))
+		bodyReader = strings.NewReader(
+			string(data),
+		)
 	}
 
 	req, err := http.NewRequest(
@@ -387,19 +505,35 @@ func hetznerRequest(
 		bodyReader,
 	)
 	if err != nil {
-		return fmt.Errorf("create request: %w", err)
+		return fmt.Errorf(
+			"create request: %w",
+			err,
+		)
 	}
 
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set(
+		"Authorization",
+		"Bearer "+token,
+	)
+
+	req.Header.Set(
+		"Accept",
+		"application/json",
+	)
 
 	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(
+			"Content-Type",
+			"application/json",
+		)
 	}
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("HTTP request failed: %w", err)
+		return fmt.Errorf(
+			"HTTP request failed: %w",
+			err,
+		)
 	}
 	defer resp.Body.Close()
 
@@ -407,22 +541,32 @@ func hetznerRequest(
 		io.LimitReader(resp.Body, 1024*1024),
 	)
 	if err != nil {
-		return fmt.Errorf("read response: %w", err)
-	}
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf(
-			"Hetzner API returned HTTP %d: %s",
-			resp.StatusCode,
-			strings.TrimSpace(string(responseBody)),
+			"read response: %w",
+			err,
 		)
 	}
 
-	if target == nil || len(responseBody) == 0 {
+	if resp.StatusCode < 200 ||
+		resp.StatusCode >= 300 {
+		return fmt.Errorf(
+			"Hetzner API returned HTTP %d: %s",
+			resp.StatusCode,
+			strings.TrimSpace(
+				string(responseBody),
+			),
+		)
+	}
+
+	if target == nil ||
+		len(responseBody) == 0 {
 		return nil
 	}
 
-	if err := json.Unmarshal(responseBody, target); err != nil {
+	if err := json.Unmarshal(
+		responseBody,
+		target,
+	); err != nil {
 		return fmt.Errorf(
 			"decode Hetzner response: %w",
 			err,
